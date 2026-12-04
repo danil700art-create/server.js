@@ -1,0 +1,82 @@
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const app = express();
+
+app.use(cors());
+app.use(express.json());
+
+// Строка подключения берется из настроек Render (Environment Variables)
+const MONGO_URI = process.env.MONGO_URI;
+mongoose.connect(MONGO_URI, { useNewUrlParser: true, useUnifiedTopology: true });
+
+// Схема игрока (как он хранится в базе)
+const UserSchema = new mongoose.Schema({
+    telegramId: { type: String, unique: true },
+    balance: { type: Number, default: 1000 },
+    nft: { type: [Number], default: [0] },
+    ore: { type: Number, default: 0 }
+});
+const User = mongoose.model('User', UserSchema);
+
+const ADMIN_ID = '5669300902'; // Ваш ID
+
+// 1. Вход в игру / Получение данных
+app.post('/api/login', async (req, res) => {
+    const { telegramId } = req.body;
+    let user = await User.findOne({ telegramId });
+    if (!user) {
+        let startBalance = (telegramId === ADMIN_ID) ? 1000000 : 1000;
+        user = new User({ telegramId, balance: startBalance });
+        await user.save();
+    }
+    res.json(user);
+});
+
+// 2. Обновление баланса (выигрыш/проигрыш)
+app.post('/api/updateBalance', async (req, res) => {
+    const { telegramId, amount } = req.body;
+    let user = await User.findOne({ telegramId });
+    if (user) {
+        user.balance += amount;
+        if (user.balance < 0) user.balance = 0;
+        await user.save();
+    }
+    res.json(user);
+});
+
+// 3. Перевод проигрыша Админу
+app.post('/api/loseToAdmin', async (req, res) => {
+    const { telegramId, amount } = req.body;
+    
+    // Списываем у игрока
+    let user = await User.findOne({ telegramId });
+    if (user) {
+        user.balance -= amount;
+        if (user.balance < 0) user.balance = 0;
+        await user.save();
+    }
+    
+    // Начисляем админу
+    let admin = await User.findOne({ telegramId: ADMIN_ID });
+    if (admin) {
+        admin.balance += amount;
+        await admin.save();
+    }
+    res.json({ success: true });
+});
+
+// 4. Покупка NFT
+app.post('/api/buyNFT', async (req, res) => {
+    const { telegramId, nftId, price } = req.body;
+    let user = await User.findOne({ telegramId });
+    if (user && user.balance >= price && !user.nft.includes(nftId)) {
+        user.balance -= price;
+        user.nft.push(nftId);
+        await user.save();
+    }
+    res.json(user);
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
